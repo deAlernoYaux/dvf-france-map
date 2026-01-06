@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DVF France - Carte des transactions immobilières</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            height: 100vh;
+            overflow: hidden;
+        }
+        
+        #map {
+            height: 100vh;
+            width: 100%;
+        }
+        
+        .search-panel {
+            position: absolute;
+            top: 20px;
+            left: 60px;
+            z-index: 1000;
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            max-width: 350px;
+        }
+        
+        .search-panel h2 {
+            font-size: 18px;
+            margin-bottom: 15px;
+            color: #2c3e50;
+        }
+        
+        .input-group {
+            margin-bottom: 15px;
+        }
+        
+        .input-group label {
+            display: block;
+            margin-bottom: 5px;
+            font-size: 13px;
+            color: #555;
+            font-weight: 600;
+        }
+        
+        .input-group input, .input-group select {
+            width: 100%;
+            padding: 10px;
+            border: 2px solid #e0e0e0;
+            border-radius: 5px;
+            font-size: 14px;
+            transition: border 0.3s;
+        }
+        
+        .input-group input:focus, .input-group select:focus {
+            outline: none;
+            border-color: #3498db;
+        }
+        
+        button {
+            width: 100%;
+            padding: 12px;
+            background: #3498db;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        
+        button:hover {
+            background: #2980b9;
+        }
+        
+        button:disabled {
+            background: #95a5a6;
+            cursor: not-allowed;
+        }
+        
+        .info-panel {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            z-index: 1000;
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.15);
+            font-size: 13px;
+        }
+        
+        .info-panel strong {
+            color: #2c3e50;
+        }
+        
+        .loading {
+            display: none;
+            text-align: center;
+            color: #3498db;
+            font-size: 13px;
+            margin-top: 10px;
+        }
+        
+        .loading.active {
+            display: block;
+        }
+        
+        .error {
+            display: none;
+            color: #e74c3c;
+            font-size: 12px;
+            margin-top: 10px;
+            padding: 8px;
+            background: #fadbd8;
+            border-radius: 4px;
+        }
+        
+        .error.active {
+            display: block;
+        }
+        
+        .leaflet-popup-content {
+            margin: 15px;
+        }
+        
+        .popup-title {
+            font-weight: bold;
+            font-size: 15px;
+            color: #2c3e50;
+            margin-bottom: 8px;
+        }
+        
+        .popup-detail {
+            font-size: 13px;
+            margin: 5px 0;
+            color: #555;
+        }
+        
+        .popup-price {
+            font-size: 16px;
+            color: #27ae60;
+            font-weight: bold;
+            margin-top: 8px;
+        }
+    </style>
+</head>
+<body>
+    <div id="map"></div>
+    
+    <div class="search-panel">
+        <h2>🗺️ Recherche DVF</h2>
+        
+        <div class="input-group">
+            <label>Code postal</label>
+            <input type="text" id="codePostal" placeholder="Ex: 75001">
+        </div>
+        
+        <div class="input-group">
+            <label>Commune</label>
+            <input type="text" id="commune" placeholder="Ex: Paris">
+        </div>
+        
+        <div class="input-group">
+            <label>Type de bien</label>
+            <select id="typeBien">
+                <option value="">Tous</option>
+                <option value="Maison">Maison</option>
+                <option value="Appartement">Appartement</option>
+                <option value="Local industriel. commercial ou assimilé">Local commercial</option>
+                <option value="Dépendance">Dépendance</option>
+            </select>
+        </div>
+        
+        <div class="input-group">
+            <label>Prix maximum (€)</label>
+            <input type="number" id="prixMax" placeholder="Ex: 500000">
+        </div>
+        
+        <button id="searchBtn">Rechercher</button>
+        
+        <div class="loading" id="loading">⏳ Chargement des données...</div>
+        <div class="error" id="error"></div>
+    </div>
+    
+    <div class="info-panel">
+        <strong>Résultats:</strong> <span id="resultCount">0</span> transaction(s)
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+    
+    <script>
+        // Initialisation de la carte centrée sur la France
+        const map = L.map('map').setView([46.603354, 1.888334], 6);
+        
+        // Ajout du fond de carte
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+        
+        // Groupe de markers avec clustering
+        let markerCluster = L.markerClusterGroup({
+            maxClusterRadius: 50,
+            spiderfyOnMaxZoom: true,
+            showCoverageOnHover: false
+        });
+        map.addLayer(markerCluster);
+        
+        // Éléments du DOM
+        const searchBtn = document.getElementById('searchBtn');
+        const loading = document.getElementById('loading');
+        const error = document.getElementById('error');
+        const resultCount = document.getElementById('resultCount');
+        
+        // Fonction pour formater le prix
+        function formatPrice(price) {
+            return new Intl.NumberFormat('fr-FR', {
+                style: 'currency',
+                currency: 'EUR',
+                maximumFractionDigits: 0
+            }).format(price);
+        }
+        
+        // Fonction pour formater la date
+        function formatDate(dateStr) {
+            if (!dateStr) return 'N/A';
+            const date = new Date(dateStr);
+            return date.toLocaleDateString('fr-FR');
+        }
+        
+        // Fonction pour obtenir la couleur selon le prix
+        function getPriceColor(price) {
+            if (price < 100000) return '#27ae60';
+            if (price < 300000) return '#f39c12';
+            if (price < 500000) return '#e67e22';
+            return '#e74c3c';
+        }
+        
+        // Fonction pour créer un popup
+        function createPopup(mutation) {
+            const prix = mutation.valeur_fonciere || 'N/A';
+            const type = mutation.type_local || 'Non spécifié';
+            const surface = mutation.surface_reelle_bati || mutation.surface_terrain || 'N/A';
+            const nbPieces = mutation.nombre_pieces_principales || 'N/A';
+            const date = formatDate(mutation.date_mutation);
+            const adresse = (mutation.adresse_numero ? mutation.adresse_numero + ' ' : '') + (mutation.adresse_nom_voie || mutation.voie || 'Adresse non disponible');
+            
+            return `
+                <div class="popup-title">${type}</div>
+                <div class="popup-detail">📍 ${adresse}</div>
+                <div class="popup-detail">📅 ${date}</div>
+                <div class="popup-detail">📐 Surface: ${surface} m²</div>
+                <div class="popup-detail">🚪 Pièces: ${nbPieces}</div>
+                <div class="popup-price">${formatPrice(prix)}</div>
+            `;
+        }
+        
+        // Fonction principale de recherche
+        async function searchDVF() {
+            const codePostal = document.getElementById('codePostal').value.trim();
+            const commune = document.getElementById('commune').value.trim();
+            const typeBien = document.getElementById('typeBien').value;
+            const prixMax = document.getElementById('prixMax').value;
+            
+            // Validation
+            if (!codePostal && !commune) {
+                showError('Veuillez entrer un code postal ou une commune');
+                return;
+            }
+            
+            // Réinitialisation
+            error.classList.remove('active');
+            loading.classList.add('active');
+            searchBtn.disabled = true;
+            markerCluster.clearLayers();
+            
+            try {
+                // Construction de l'URL de l'API DVF
+                const baseUrl = 'https://app.dvf.etalab.gouv.fr/api/records/1.0/search/';
+                let params = new URLSearchParams({
+                    dataset: 'dvf',
+                    rows: '500',
+                    facet: 'code_postal',
+                    facet: 'commune',
+                    facet: 'type_local'
+                });
+                
+                let queryParts = [];
+                
+                if (codePostal) {
+                    queryParts.push(`code_postal:"${codePostal}"`);
+                }
+                if (commune) {
+                    queryParts.push(`commune:"${commune.toUpperCase()}"`);
+                }
+                if (typeBien) {
+                    queryParts.push(`type_local:"${typeBien}"`);
+                }
+                if (prixMax) {
+                    queryParts.push(`valeur_fonciere<${prixMax}`);
+                }
+                
+                if (queryParts.length > 0) {
+                    params.set('q', queryParts.join(' AND '));
+                }
+                
+                const url = `${baseUrl}?${params.toString()}`;
+                
+                const response = await fetch(url);
+                
+                if (!response.ok) {
+                    throw new Error('Erreur lors de la récupération des données');
+                }
+                
+                const data = await response.json();
+                const records = data.records || [];
+                
+                if (records.length === 0) {
+                    showError('Aucune transaction trouvée pour ces critères');
+                    resultCount.textContent = '0';
+                    return;
+                }
+                
+                // Ajout des markers sur la carte
+                let bounds = [];
+                
+                records.forEach(record => {
+                    const fields = record.fields;
+                    
+                    // Vérification des coordonnées
+                    if (fields.latitude && fields.longitude) {
+                        const lat = parseFloat(fields.latitude);
+                        const lon = parseFloat(fields.longitude);
+                        
+                        if (!isNaN(lat) && !isNaN(lon)) {
+                            const color = getPriceColor(fields.valeur_fonciere || 0);
+                            
+                            const marker = L.circleMarker([lat, lon], {
+                                radius: 8,
+                                fillColor: color,
+                                color: '#fff',
+                                weight: 2,
+                                opacity: 1,
+                                fillOpacity: 0.7
+                            });
+                            
+                            marker.bindPopup(createPopup(fields));
+                            markerCluster.addLayer(marker);
+                            bounds.push([lat, lon]);
+                        }
+                    }
+                });
+                
+                // Centrage de la carte sur les résultats
+                if (bounds.length > 0) {
+                    map.fitBounds(bounds, { padding: [50, 50] });
+                }
+                
+                resultCount.textContent = records.length;
+                
+            } catch (err) {
+                console.error(err);
+                showError('Erreur: ' + err.message);
+                resultCount.textContent = '0';
+            } finally {
+                loading.classList.remove('active');
+                searchBtn.disabled = false;
+            }
+        }
+        
+        // Fonction pour afficher les erreurs
+        function showError(message) {
+            error.textContent = message;
+            error.classList.add('active');
+            setTimeout(() => {
+                error.classList.remove('active');
+            }, 5000);
+        }
+        
+        // Événements
+        searchBtn.addEventListener('click', searchDVF);
+        
+        // Recherche avec la touche Entrée
+        document.querySelectorAll('input').forEach(input => {
+            input.addEventListener('keypress', (e) => {
+                if (e.key === 'Enter') {
+                    searchDVF();
+                }
+            });
+        });
+    </script>
+</body>
+</html>
