@@ -180,8 +180,7 @@
                 <option value="">Tous</option>
                 <option value="Maison">Maison</option>
                 <option value="Appartement">Appartement</option>
-                <option value="Local industriel. commercial ou assimilé">Local commercial</option>
-                <option value="Dépendance">Dépendance</option>
+                <option value="Local">Local commercial</option>
             </select>
         </div>
         
@@ -204,6 +203,12 @@
     <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
     
     <script>
+        // Attendre que Leaflet soit chargé
+        window.addEventListener('load', function() {
+            initMap();
+        });
+        
+        function initMap() {
         // Initialisation de la carte centrée sur la France
         const map = L.map('map').setView([46.603354, 1.888334], 6);
         
@@ -257,7 +262,9 @@
             const surface = mutation.surface_reelle_bati || mutation.surface_terrain || 'N/A';
             const nbPieces = mutation.nombre_pieces_principales || 'N/A';
             const date = formatDate(mutation.date_mutation);
-            const adresse = (mutation.adresse_numero ? mutation.adresse_numero + ' ' : '') + (mutation.adresse_nom_voie || mutation.voie || 'Adresse non disponible');
+            const adresseNum = mutation.adresse_numero || '';
+            const adresseVoie = mutation.adresse_nom_voie || mutation.voie || 'Adresse non disponible';
+            const adresse = adresseNum + ' ' + adresseVoie;
             
             return `
                 <div class="popup-title">${type}</div>
@@ -293,32 +300,29 @@
                 const baseUrl = 'https://app.dvf.etalab.gouv.fr/api/records/1.0/search/';
                 let params = new URLSearchParams({
                     dataset: 'dvf',
-                    rows: '500',
-                    facet: 'code_postal',
-                    facet: 'commune',
-                    facet: 'type_local'
+                    rows: '500'
                 });
                 
                 let queryParts = [];
                 
                 if (codePostal) {
-                    queryParts.push(`code_postal:"${codePostal}"`);
+                    queryParts.push('code_postal:' + codePostal);
                 }
                 if (commune) {
-                    queryParts.push(`commune:"${commune.toUpperCase()}"`);
+                    queryParts.push('commune:"' + commune.toUpperCase() + '"');
                 }
                 if (typeBien) {
-                    queryParts.push(`type_local:"${typeBien}"`);
+                    queryParts.push('type_local:"' + typeBien + '"');
                 }
                 if (prixMax) {
-                    queryParts.push(`valeur_fonciere<${prixMax}`);
+                    queryParts.push('valeur_fonciere<' + prixMax);
                 }
                 
                 if (queryParts.length > 0) {
                     params.set('q', queryParts.join(' AND '));
                 }
                 
-                const url = `${baseUrl}?${params.toString()}`;
+                const url = baseUrl + '?' + params.toString();
                 
                 const response = await fetch(url);
                 
@@ -342,26 +346,37 @@
                     const fields = record.fields;
                     
                     // Vérification des coordonnées
-                    if (fields.latitude && fields.longitude) {
-                        const lat = parseFloat(fields.latitude);
-                        const lon = parseFloat(fields.longitude);
-                        
-                        if (!isNaN(lat) && !isNaN(lon)) {
-                            const color = getPriceColor(fields.valeur_fonciere || 0);
-                            
-                            const marker = L.circleMarker([lat, lon], {
-                                radius: 8,
-                                fillColor: color,
-                                color: '#fff',
-                                weight: 2,
-                                opacity: 1,
-                                fillOpacity: 0.7
-                            });
-                            
-                            marker.bindPopup(createPopup(fields));
-                            markerCluster.addLayer(marker);
-                            bounds.push([lat, lon]);
+                    let lat, lon;
+                    
+                    if (fields.coordonnees_gps) {
+                        const coords = fields.coordonnees_gps;
+                        if (Array.isArray(coords)) {
+                            lat = coords[0];
+                            lon = coords[1];
+                        } else if (coords.lat && coords.lon) {
+                            lat = coords.lat;
+                            lon = coords.lon;
                         }
+                    } else if (fields.latitude && fields.longitude) {
+                        lat = parseFloat(fields.latitude);
+                        lon = parseFloat(fields.longitude);
+                    }
+                    
+                    if (lat && lon && !isNaN(lat) && !isNaN(lon)) {
+                        const color = getPriceColor(fields.valeur_fonciere || 0);
+                        
+                        const marker = L.circleMarker([lat, lon], {
+                            radius: 8,
+                            fillColor: color,
+                            color: '#fff',
+                            weight: 2,
+                            opacity: 1,
+                            fillOpacity: 0.7
+                        });
+                        
+                        marker.bindPopup(createPopup(fields));
+                        markerCluster.addLayer(marker);
+                        bounds.push([lat, lon]);
                     }
                 });
                 
@@ -402,6 +417,8 @@
                 }
             });
         });
+        
+        } // Fin de la fonction initMap
     </script>
 </body>
 </html>
